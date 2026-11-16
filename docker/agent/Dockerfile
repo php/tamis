@@ -10,11 +10,16 @@ ARG CLAUDE_ARM64_LOCK=v2.1.325@sha256:2abe2bea8b802190a303f335b0fd09f95eb775457e
 ARG CODEX_AMD64_LOCK=rust-v0.169.0@sha256:3b8ed091149cc63a59046b9f094bcfa21cdb4dda15ede441ce369bcee4a71ba0
 ARG CODEX_ARM64_LOCK=rust-v0.169.0@sha256:c8d0b4ab2a97c595b70b10412d36d0d5464dcef1e1d3246b073d48017cdf5a4f
 ARG HARNESS_VERSION=v0.1.21
+ARG HARNESS_REPLACE=github.com/alexandre-daubois/harness@v0.1.12-0.20261116083615-135e53b30cb0
 
 FROM golang:1.27.4-trixie@sha256:f18c3d73a184fb0582828510722e723b63a93f7188d11dd223d9be6f6880e65d AS proxy
 ARG HARNESS_VERSION
+ARG HARNESS_REPLACE
+WORKDIR /build
 # The egress proxy runs beside every untrusted agent container.
-RUN GOBIN=/out CGO_ENABLED=0 go install -trimpath github.com/alpha-omega-security/harness/cmd/harness-proxy@${HARNESS_VERSION}
+RUN go mod init tamis-agent-proxy \
+ && go mod edit -require=github.com/alpha-omega-security/harness@${HARNESS_VERSION} -replace=github.com/alpha-omega-security/harness=${HARNESS_REPLACE} \
+ && GOBIN=/out CGO_ENABLED=0 go install -mod=mod -trimpath github.com/alpha-omega-security/harness/cmd/harness-proxy
 
 FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS base
 RUN apt-get update \

@@ -58,6 +58,8 @@ When that directory changes on `main`, the `Agent image` workflow publishes both
 
 To bump an agent CLI, update its tag and the sha256 of each architecture's asset together in the Dockerfile. The workflow needs "Allow GitHub Actions to create and approve pull requests" in the repository settings.
 
+Until harness publishes the sandbox resource-limit fixes, `go.mod` and `HARNESS_REPLACE` in the Dockerfile pin the same reviewed fork commit. Remove both replacements when upgrading to the upstream release that contains them.
+
 ## Releases
 
 A `vYYYY.MM.DD.N` tag such as `v2026.10.25.1` runs the `Release` workflow. It builds tamis for Linux, macOS and Windows on amd64 and arm64, attests the six binaries and publishes them in a GitHub release. The action runs the Linux ones, the others serve local runs.
