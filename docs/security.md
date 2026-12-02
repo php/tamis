@@ -7,7 +7,7 @@ tamis reads text from an outside reporter, holds access to embargoed advisories 
 | Threat | Mitigation |
 |---|---|
 | A prompt injection makes the agent leak other advisories | See [Duplicate search isolation](#duplicate-search-isolation). |
-| The agent leaks secrets | The container holds no secret. The model key stays on the runner, the GitHub token never enters the container, and the container gets only the selected commit and its history, with an empty `.git/config`. |
+| The agent leaks secrets | The container holds no secret. The model key stays on the runner, the GitHub token and the App private key never enter the container, and the container gets only the selected commit and its history, with an empty `.git/config`. |
 | The agent exfiltrates data over the network | The container sits on an isolated internal network and only reaches a private egress sidecar. Public GitHub access is a read-only service with no credentials or redirects. The model proxy pins the model and rejects remote URLs, remote MCP servers, hosted tools, stored conversations and background calls. |
 | The triage loads a remote image carrying data, or pings people | tamis escapes all model text: no links, images, HTML, entities or mentions. |
 | A report changes during triage | tamis hashes the title, description, metadata and non-bot comments, reads them again before publication and publishes nothing when the revision changed. It does not triage a completed advisory again after a later edit. |
@@ -73,6 +73,7 @@ tamis turns off the Codex ChatGPT features that call other routes: plugins, apps
 - An internal network without a host gateway needs Docker Engine 28 or newer.
 - The agent CLI state is a writable host directory, removed after each advisory. A run can rewrite its own configuration for the correction round and fill the runner disk, though not leave the network or the model proxy.
 - The advisory comments API is in public preview and may change.
+- With `app-private-key`, tamis holds the App key in memory for the whole run, where a token step holds it for a moment. tamis removes it from the environment docker and git inherit, but a compromised runner exposes a key that works until it is rotated, not a token that expires within the hour.
 
 CI builds both agent images and runs the Docker isolation tests on `ubuntu-latest`. They test the model path, direct and proxied host access, DNS, and IPv4 and IPv6 egress, without real provider credentials. Treat both `isolation` jobs as required checks before releasing or updating the deployment SHA.
 

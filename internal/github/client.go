@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/nacl/box"
@@ -96,6 +97,11 @@ type Client struct {
 	BaseURL string
 	Token   string
 	HTTP    *http.Client
+
+	// renew mints the next token of an App installation, with its expiry.
+	renew   func(ctx context.Context) (string, time.Time, error)
+	mu      sync.Mutex
+	expires time.Time
 }
 
 func New(token string) *Client {
@@ -673,7 +679,11 @@ func (c *Client) once(ctx context.Context, method, u string, body, out any) (*ht
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("Authorization", "Bearer "+c.Token)
+	token, err := c.token(ctx)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -695,4 +705,27 @@ func (c *Client) once(ctx context.Context, method, u string, body, out any) (*ht
 	}
 
 	return resp, nil
+}
+
+func (c *Client) token(ctx context.Context) (string, error) {
+	if c.renew == nil {
+		return c.Token, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if time.Until(c.expires) > renewBefore {
+		return c.Token, nil
+	}
+	token, expires, err := c.renew(ctx)
+	if err != nil {
+		// The next request tries again, and GitHub accepts the current token until it expires.
+		if time.Until(c.expires) > 0 {
+			return c.Token, nil
+		}
+		// Not wrapped, since a status of the token request is not the status of the request it was renewed for.
+		return "", errors.New("renewing the installation token: " + err.Error())
+	}
+	c.Token, c.expires = token, expires
+
+	return token, nil
 }

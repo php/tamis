@@ -109,13 +109,6 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
-        id: app
-        with:
-          client-id: ${{ vars.TAMIS_CLIENT_ID }}
-          private-key: ${{ secrets.TAMIS_PRIVATE_KEY }}
-          owner: your-org
-          repositories: your-project
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: your-org/your-project
@@ -129,7 +122,8 @@ jobs:
           since: "2026-10-22"
           advisory: ${{ inputs.advisory }}
           api-key: ${{ secrets.ANTHROPIC_API_KEY }}
-          github-token: ${{ steps.app.outputs.token }}
+          app-client-id: ${{ vars.TAMIS_CLIENT_ID }}
+          app-private-key: ${{ secrets.TAMIS_PRIVATE_KEY }}
           bot-login: your-app-slug[bot]
           # List every branch your project supports. Each ref must exist in the checkout.
           references: master origin/release-branch

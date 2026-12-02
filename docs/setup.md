@@ -110,7 +110,9 @@ Deleting an item by hand triggers a new triage of its advisory on the next run.
 
 With `issues-repository` set, for example to `your-org/your-project-security`, new items are issues of that repository instead of drafts, and each duplicate becomes a sub-issue of its `Original report`. Once that report leaves `triage` and `draft`, its duplicates still waiting move under the oldest of them, so a view filtered on `State` shows them, and that issue gets a comment naming the report it left. tamis closes an issue when its advisory is published, closed or withdrawn. Everyone with access to that repository reads the reports, and each new issue notifies its watchers. tamis refuses a public repository and the repository of the advisories, and then leaves the board out of the run.
 
-tamis writes the issues and adds them to the project with `issues-token`, a second installation token that reaches the issues repository only, and refuses it when it also reaches `repository`. `github-token` updates the fields of the items, so it reads the issues repository too, but keep its "Issues" permission at read, so neither token can open an issue on the project:
+tamis writes the issues and adds them to the project with a second installation token that reaches the issues repository only, and refuses it when it also reaches `repository`. The main token updates the fields of the items, so it reads the issues repository too, with its "Issues" permission at read, so neither token can open an issue on the project. With `app-client-id`, tamis mints both tokens that way itself. The App needs the "Issues" permission in read and write and an installation on the issues repository.
+
+With `github-token` instead, mint both tokens in the workflow:
 
 ```yaml
 - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
@@ -134,7 +136,7 @@ tamis writes the issues and adds them to the project with `issues-token`, a seco
     permission-organization-projects: write
 ```
 
-Then pass `issues-token: ${{ steps.issues.outputs.token }}`. The App needs the "Issues" permission in read and write and an installation on the issues repository.
+Then pass `github-token: ${{ steps.app.outputs.token }}` and `issues-token: ${{ steps.issues.outputs.token }}`. Both expire after an hour, and a run that lasts longer fails its remaining GitHub requests.
 
 With `close-duplicates: true`, closing an issue as a duplicate decides its report. At the start of the next run, tamis credits the reporter as `reporter` on the `Original report` of the issue when that report is still in `triage` or `draft`, comments on the advisory to name that report, and closes it. A note on the issue then names the original and the login credited on it. Reopening the advisory afterwards reopens its issue, and tamis leaves both open. The original is always the one of `Original report`, whichever issue the duplicate was closed against, and an advisory without one stays as it is. The comment names the original even under embargo, and whoever can close an issue of that repository can then close an advisory.
 
