@@ -2,12 +2,22 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
 
+	"github.com/php/tamis/internal/github"
+	"github.com/php/tamis/internal/triage"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
@@ -55,13 +65,23 @@ func TestSelectAgent(t *testing.T) {
 
 func TestRunValidatesConfiguration(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	key := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(rsaKey)}))
 	for name, tc := range map[string]struct {
 		env  map[string]string
 		want string
 	}{
 		"since required":        {map[string]string{"REPOSITORY": "o/r", "GH_TOKEN": "t", "LLM_API_KEY": "k", "COMMENT": "true"}, "SINCE is required with COMMENT"},
 		"since optional":        {map[string]string{"REPOSITORY": "o/r", "GH_TOKEN": "t", "LLM_API_KEY": "k"}, "OUTPUT_DIR is required"},
-		"token required":        {map[string]string{"REPOSITORY": "o/r", "SINCE": "2026-10-22", "LLM_API_KEY": "k"}, "GH_TOKEN is required"},
+		"token required":        {map[string]string{"REPOSITORY": "o/r", "SINCE": "2026-10-22", "LLM_API_KEY": "k"}, "GH_TOKEN, or APP_CLIENT_ID and APP_PRIVATE_KEY, are required"},
+		"app key alone":         {map[string]string{"REPOSITORY": "o/r", "LLM_API_KEY": "k", "APP_PRIVATE_KEY": key}, "APP_CLIENT_ID and APP_PRIVATE_KEY go together"},
+		"app client id alone":   {map[string]string{"REPOSITORY": "o/r", "LLM_API_KEY": "k", "APP_CLIENT_ID": "Iv1"}, "APP_CLIENT_ID and APP_PRIVATE_KEY go together"},
+		"app and token":         {map[string]string{"REPOSITORY": "o/r", "LLM_API_KEY": "k", "APP_CLIENT_ID": "Iv1", "APP_PRIVATE_KEY": key, "GH_TOKEN": "t"}, "GH_TOKEN and ISSUES_TOKEN must stay unset with APP_CLIENT_ID"},
+		"app and issues token":  {map[string]string{"REPOSITORY": "o/r", "LLM_API_KEY": "k", "APP_CLIENT_ID": "Iv1", "APP_PRIVATE_KEY": key, "ISSUES_REPOSITORY": "o/r-security", "ISSUES_TOKEN": "t"}, "GH_TOKEN and ISSUES_TOKEN must stay unset with APP_CLIENT_ID"},
+		"invalid app key":       {map[string]string{"REPOSITORY": "o/r", "LLM_API_KEY": "k", "APP_CLIENT_ID": "Iv1", "APP_PRIVATE_KEY": "key"}, "the App private key is not PEM encoded"},
+		"app on two owners":     {map[string]string{"REPOSITORY": "o/r", "LLM_API_KEY": "k", "APP_CLIENT_ID": "Iv1", "APP_PRIVATE_KEY": key, "ISSUES_REPOSITORY": "other/r-security"}, "o/r and other/r-security must be repositories of the same owner"},
+		"app accepted":          {map[string]string{"REPOSITORY": "o/r", "LLM_API_KEY": "k", "APP_CLIENT_ID": "Iv1", "APP_PRIVATE_KEY": key, "ISSUES_REPOSITORY": "o/r-security"}, "OUTPUT_DIR is required"},
 		"api key required":      {map[string]string{"REPOSITORY": "o/r", "SINCE": "2026-10-22", "GH_TOKEN": "t"}, "LLM_API_KEY is required"},
 		"invalid daybreak":      {map[string]string{"REPOSITORY": "o/r", "SINCE": "2026-10-22", "GH_TOKEN": "t", "LLM_API_KEY": "k", "DAYBREAK": "maybe"}, "DAYBREAK"},
 		"daybreak needs openai": {map[string]string{"REPOSITORY": "o/r", "SINCE": "2026-10-22", "GH_TOKEN": "t", "LLM_API_KEY": "k", "DAYBREAK": "true"}, "DAYBREAK requires ENGINE=openai"},
@@ -75,11 +95,70 @@ func TestRunValidatesConfiguration(t *testing.T) {
 		"references required":   {map[string]string{"REPOSITORY": "o/r", "SINCE": "2026-10-22", "GH_TOKEN": "t", "LLM_API_KEY": "k", "OUTPUT_DIR": t.TempDir()}, "REFERENCES must list"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			for _, k := range []string{"REPOSITORY", "GITHUB_REPOSITORY", "ADVISORY", "REPO_PATH", "BOT_LOGIN", "DAYBREAK", "SINCE", "GH_TOKEN", "ENGINE", "MODEL", "LLM_API_KEY", "OUTPUT_DIR", "REFERENCES", "PROJECT", "ISSUES_REPOSITORY", "ISSUES_TOKEN", "CLOSE_DUPLICATES", "COMMENT", "PACKS", "FORCE"} {
+			for _, k := range []string{"REPOSITORY", "GITHUB_REPOSITORY", "ADVISORY", "REPO_PATH", "BOT_LOGIN", "DAYBREAK", "SINCE", "GH_TOKEN", "ENGINE", "MODEL", "LLM_API_KEY", "OUTPUT_DIR", "REFERENCES", "PROJECT", "ISSUES_REPOSITORY", "ISSUES_TOKEN", "CLOSE_DUPLICATES", "COMMENT", "PACKS", "FORCE", "APP_CLIENT_ID", "APP_PRIVATE_KEY"} {
 				t.Setenv(k, tc.env[k])
 			}
 
 			require.ErrorContains(t, run(context.Background(), log), tc.want)
+			assert.Empty(t, os.Getenv("APP_PRIVATE_KEY"), "the App private key stays in the environment docker and git inherit")
+		})
+	}
+}
+
+func TestGitHubClientsScopeTheAppTokens(t *testing.T) {
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	key := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(rsaKey)}))
+	for name, tc := range map[string]struct {
+		issues string
+		want   map[string]any
+	}{
+		"with issues": {"o/r-security", map[string]any{
+			"o/r":          map[string]any{"repositories": []any{"r", "r-security"}, "permissions": map[string]any{"repository_advisories": "write", "organization_projects": "write", "issues": "read"}},
+			"o/r-security": map[string]any{"repositories": []any{"r-security"}, "permissions": map[string]any{"issues": "write", "organization_projects": "write"}},
+		}},
+		"without issues": {"", map[string]any{"o/r": map[string]any{"repositories": []any{"r"}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Each repository gets an installation of its own, so a minted token names the client it went to.
+			installations := map[string]string{"/repos/o/r/installation": "1", "/repos/o/r-security/installation": "2"}
+			owners := map[string]string{"/app/installations/1/access_tokens": "o/r", "/app/installations/2/access_tokens": "o/r-security"}
+			minted := map[string]any{}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if id, ok := installations[r.URL.Path]; ok {
+					fmt.Fprintf(w, `{"id":%s}`, id)
+					return
+				}
+				if repo, ok := owners[r.URL.Path]; ok {
+					var body map[string]any
+					assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+					minted[repo] = body
+					fmt.Fprintf(w, `{"token":"t","expires_at":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+					return
+				}
+				fmt.Fprint(w, `{"login":"acme-tamis[bot]"}`)
+			}))
+			t.Cleanup(srv.Close)
+			for k, v := range map[string]string{"APP_CLIENT_ID": "Iv1", "APP_PRIVATE_KEY": key, "GH_TOKEN": "", "ISSUES_TOKEN": ""} {
+				t.Setenv(k, v)
+			}
+			cfg := triage.Config{Repo: "o/r", IssuesRepository: tc.issues}
+
+			gh, err := githubClients(&cfg)
+			require.NoError(t, err)
+			clients := []*github.Client{gh}
+			if tc.issues != "" {
+				clients = append(clients, cfg.Issues.(*github.Client))
+			} else {
+				assert.Nil(t, cfg.Issues, "an issues client without an issues repository")
+			}
+			for _, c := range clients {
+				c.BaseURL, c.HTTP = srv.URL, srv.Client()
+				_, err := c.Login(t.Context())
+				require.NoError(t, err)
+			}
+
+			assert.Equal(t, tc.want, minted)
 		})
 	}
 }

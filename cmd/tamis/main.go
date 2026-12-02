@@ -194,16 +194,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if cfg.Repo == "" {
 		return errors.New("REPOSITORY is required")
 	}
-	token := os.Getenv("GH_TOKEN")
-	if token == "" {
-		return errors.New("GH_TOKEN is required")
-	}
-	if cfg.IssuesRepository != "" {
-		issues := os.Getenv("ISSUES_TOKEN")
-		if issues == "" || issues == token {
-			return errors.New("ISSUES_REPOSITORY needs an ISSUES_TOKEN of its own, which only reaches that repository")
-		}
-		cfg.Issues = github.New(issues)
+	gh, err := githubClients(&cfg)
+	if err != nil {
+		return err
 	}
 	if v := os.Getenv("CLOSE_DUPLICATES"); v != "" {
 		if cfg.CloseDuplicates, err = strconv.ParseBool(v); err != nil {
@@ -242,7 +235,51 @@ func run(ctx context.Context, log *slog.Logger) error {
 	defer reader.Close()
 	reader.Daybreak = daybreak
 
-	return triage.Run(ctx, cfg, github.New(token), reader, log)
+	return triage.Run(ctx, cfg, gh, reader, log)
+}
+
+// githubClients returns the client of the advisories and the board, and sets the one that writes the issues.
+// With the credentials of a GitHub App, tamis mints the tokens itself and replaces them before they expire.
+func githubClients(cfg *triage.Config) (*github.Client, error) {
+	clientID, key := os.Getenv("APP_CLIENT_ID"), os.Getenv("APP_PRIVATE_KEY")
+	// docker and git inherit the environment, and the key never expires.
+	os.Unsetenv("APP_PRIVATE_KEY")
+	if clientID == "" && key == "" {
+		token := os.Getenv("GH_TOKEN")
+		if token == "" {
+			return nil, errors.New("GH_TOKEN, or APP_CLIENT_ID and APP_PRIVATE_KEY, are required")
+		}
+		if cfg.IssuesRepository != "" {
+			issues := os.Getenv("ISSUES_TOKEN")
+			if issues == "" || issues == token {
+				return nil, errors.New("ISSUES_REPOSITORY needs an ISSUES_TOKEN of its own, which only reaches that repository")
+			}
+			cfg.Issues = github.New(issues)
+		}
+
+		return github.New(token), nil
+	}
+	if clientID == "" || key == "" {
+		return nil, errors.New("APP_CLIENT_ID and APP_PRIVATE_KEY go together")
+	}
+	if os.Getenv("GH_TOKEN") != "" || os.Getenv("ISSUES_TOKEN") != "" {
+		return nil, errors.New("GH_TOKEN and ISSUES_TOKEN must stay unset with APP_CLIENT_ID")
+	}
+	app, err := github.NewAppKey(clientID, key)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.IssuesRepository == "" {
+		return app.Client([]string{cfg.Repo}, nil)
+	}
+	// Only the issues token writes issues, and it cannot reach the repository of the advisories.
+	issues, err := app.Client([]string{cfg.IssuesRepository}, map[string]string{"issues": "write", "organization_projects": "write"})
+	if err != nil {
+		return nil, err
+	}
+	cfg.Issues = issues
+
+	return app.Client([]string{cfg.Repo, cfg.IssuesRepository}, map[string]string{"repository_advisories": "write", "organization_projects": "write", "issues": "read"})
 }
 
 func parseSince(v string) (time.Time, error) {

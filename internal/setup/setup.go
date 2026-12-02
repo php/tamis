@@ -123,7 +123,7 @@ func Run(ctx context.Context, cfg Config, gh GitHub, app AppFlow, out io.Writer)
 	fmt.Fprintf(out, "Created the project board %s\n", project)
 	var w strings.Builder
 	if err := workflow.Execute(&w, map[string]any{
-		"Org": org, "Name": name, "Repository": cfg.Repository, "SHA": sha, "Tag": tag, "Since": cfg.Since,
+		"Repository": cfg.Repository, "SHA": sha, "Tag": tag, "Since": cfg.Since,
 		"Engine": cfg.Engine, "Secret": secret, "Slug": a.Slug, "References": strings.Join(cfg.References, " "), "Project": project,
 		"Packs": strings.Join(cfg.Packs, " "),
 	}); err != nil {
@@ -160,13 +160,6 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
-        id: app
-        with:
-          client-id: ${{ vars.TAMIS_CLIENT_ID }}
-          private-key: ${{ secrets.TAMIS_PRIVATE_KEY }}
-          owner: [[.Org]]
-          repositories: [[.Name]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: [[.Repository]]
@@ -181,7 +174,8 @@ jobs:
           engine: openai
 [[- end]]
           api-key: ${{ secrets.[[.Secret]] }}
-          github-token: ${{ steps.app.outputs.token }}
+          app-client-id: ${{ vars.TAMIS_CLIENT_ID }}
+          app-private-key: ${{ secrets.TAMIS_PRIVATE_KEY }}
           bot-login: [[.Slug]][bot]
           references: [[.References]]
 [[- if .Packs]]

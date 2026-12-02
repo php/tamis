@@ -148,14 +148,15 @@ func TestRunInstallsTamisWithItsBoard(t *testing.T) {
 	require.Equal(t, map[string]string{"TAMIS_PRIVATE_KEY": "PEM", "ANTHROPIC_API_KEY": "sk-test"}, gh.secrets)
 	with := step(t, gh.files["acme/tamis-runner/.github/workflows/tamis.yml"])
 	require.Equal(t, map[string]string{
-		"repository":   "acme/project",
-		"since":        "2026-10-31",
-		"advisory":     "${{ inputs.advisory }}",
-		"api-key":      "${{ secrets.ANTHROPIC_API_KEY }}",
-		"github-token": "${{ steps.app.outputs.token }}",
-		"bot-login":    "acme-tamis[bot]",
-		"references":   "main origin/release-1",
-		"project":      "acme/16",
+		"repository":      "acme/project",
+		"since":           "2026-10-31",
+		"advisory":        "${{ inputs.advisory }}",
+		"api-key":         "${{ secrets.ANTHROPIC_API_KEY }}",
+		"app-client-id":   "${{ vars.TAMIS_CLIENT_ID }}",
+		"app-private-key": "${{ secrets.TAMIS_PRIVATE_KEY }}",
+		"bot-login":       "acme-tamis[bot]",
+		"references":      "main origin/release-1",
+		"project":         "acme/16",
 	}, with)
 	require.Len(t, gh.Views, 1)
 }
