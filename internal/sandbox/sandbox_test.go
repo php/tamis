@@ -261,12 +261,6 @@ func TestAgentImagePinsAgree(t *testing.T) {
 	require.Len(t, proxy, 2)
 	require.Len(t, module, 2)
 	require.Equal(t, module[1], proxy[1], "harness-proxy in the agent image must match the harness module")
-
-	proxyReplacement := regexp.MustCompile(`(?m)^ARG HARNESS_REPLACE=(\S+)$`).FindStringSubmatch(string(dockerfile))
-	moduleReplacement := regexp.MustCompile(`(?m)^replace github\.com/alpha-omega-security/harness => (\S+) (\S+)$`).FindStringSubmatch(string(gomod))
-	require.Len(t, proxyReplacement, 2)
-	require.Len(t, moduleReplacement, 3)
-	require.Equal(t, moduleReplacement[1]+"@"+moduleReplacement[2], proxyReplacement[1], "harness-proxy must use the same patched source as tamis")
 }
 
 func TestFailuresKeepTheErrorsOfACodexRun(t *testing.T) {

@@ -3,7 +3,7 @@
   "extends": [
     "config:recommended",
     ":disableDependencyDashboard",
-    "github>alpha-omega-security/harness//renovate/agent-clis#v0.1.21"
+    "github>alpha-omega-security/harness//renovate/agent-clis#v0.1.22"
   ],
   "enabledManagers": ["gomod", "github-actions", "dockerfile", "custom.regex"],
   "automerge": false,
