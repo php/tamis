@@ -69,14 +69,14 @@ GitHub Actions has no trigger for security advisories, so the schedule polls eve
 
 ## 5. Project board
 
-tamis puts its triages on a private organisation project, one item per advisory, so the security team sorts them by priority. Give the App the organisation "Projects" permission in read and write, then create the project with the tamis binary of a [release](https://github.com/php/tamis/releases), as an organisation member allowed to create projects:
+tamis puts its triages on a private organisation project, one item per advisory, so the security team sorts them by severity. Give the App the organisation "Projects" permission in read and write, then create the project with the tamis binary of a [release](https://github.com/php/tamis/releases), as an organisation member allowed to create projects:
 
 ```bash
 gh auth refresh -s project
 GH_TOKEN=$(gh auth token) tamis create-board your-org
 ```
 
-The command prints the project as `your-org/NUMBER`. It creates a private project named `tamis` with the fields below and a single `Triage` view of the advisories in `triage` or `draft` that are no duplicate, sorted by `Severity` then `Reported`. To lay out a project by hand instead, add these fields:
+The command prints the project as `your-org/NUMBER`. It creates a private project named `tamis` with the fields below and a single `Triage` view of the advisories in `triage` or `draft` that are no duplicate, sorted by `Severity` then `Reported`, whose `Attempts` column shows the reports tamis gave up on. To lay out a project by hand instead, add these fields:
 
 | Field | Type | Options, in this order |
 |---|---|---|
@@ -84,7 +84,6 @@ The command prints the project as `your-org/NUMBER`. It creates a private projec
 | `Duplicate of` | Text | |
 | `Duplicates` | Number | |
 | `Reported` | Date | |
-| `Priority` | Single select | `To triage`, `Duplicate`, `Analysis failed`, `Analysis failed, retrying`, `Analysis pending` |
 | `Severity` | Single select | `Critical`, `High`, `Medium`, `Low` |
 | `State` | Single select | `triage`, `draft`, `published`, `closed`, `withdrawn` |
 | `Policy exclusion` | Single select | `Yes`, `No` |
@@ -96,15 +95,11 @@ The command prints the project as `your-org/NUMBER`. It creates a private projec
 
 Then set `project` to `your-org/NUMBER`. When the project is public, or a field or an option is missing or renamed, tamis leaves the board out of the run, skips every advisory, and fails the run so the error shows.
 
-The code sets `Priority`:
-
-- `To triage` for a report that is no duplicate, which the views order by `Severity`,
-- `Duplicate` behind the oldest high-confidence exact duplicate the triage shows, which `Duplicate of` names,
-- `Analysis pending` while an analysis runs, `Analysis failed, retrying` after a failed attempt with another to come, and `Analysis failed` once tamis gives up. The draft body then explains the status instead of holding the triage.
+An item holds a triage once `Located` is set. `Duplicate of` then names the oldest high-confidence exact duplicate the triage shows, and the views leave those reports out with `no:"Duplicate of"`. While an analysis runs or after it failed, the fields of a triage stay empty and the body explains the status instead. `Attempts` counts the attempts that did not end in a triage, and tamis gives up after three, so a view on `no:located attempts:>=3` lists the reports a maintainer must triage, along with one whose last attempt is still running, as its body says.
 
 The model estimates `Severity` from the security policy and its CVSS vector, and ignores the one the reporter claims. A policy or a guidance pack can set it below the vector's rating, as the `php-src` pack does for crashes. `Duplicates` counts the items that name the advisory in `Duplicate of`, or with `issues-repository` the sub-issues its issue gets, the duplicates of its duplicates included. `Component` is the directory of the extension, SAPI or subsystem the model names, such as `sapi/fpm` for FastCGI code a report reaches through FPM, once tamis checks the repository has that directory. Without one, tamis takes the directory of the faulty statement two levels deep, and leaves it empty when the statement was not located. `Upstream` names the project the faulty code is bundled from, such as `lexbor` in php-src, when the fix belongs to that project, and stays empty for the repository's own code. A project created before `Upstream` existed needs that field before upgrading tamis: `gh project field-create NUMBER --owner your-org --name Upstream --data-type TEXT`. `Original report` holds the oldest report of a group of duplicates, on that report and on each of its duplicates, so a view grouped by it shows each original with its duplicates.
 
-At the end of each run, tamis copies the state of every advisory to `State`, recounts `Duplicates` and ranks every triage again from `Duplicate of`, so a new priority rule reaches the board with a release. None of it calls the model. A `Priority` changed by hand comes back at the next run, while a change to `Duplicate of` lasts. The REST API cannot archive items, so filter the views on `State` instead, for example a table on `State:triage,draft -Priority:Duplicate` sorted by `Severity` then `Reported`. A board laid out before `To triage` existed needs that option before upgrading tamis, and the next run moves to it the `Look first` and `When possible` items that have `Policy exclusion` and `Located` set. Its `Triage` view still sorts on `Priority`, where those items now tie, so sort it by hand on `Severity` then `Reported` and filter it on `State:triage,draft -Priority:Duplicate`.
+At the end of each run, tamis copies the state of every advisory to `State` and recounts `Duplicates`. None of it calls the model, and a change to `Duplicate of` made by hand lasts. The REST API cannot archive items, so filter the views on `State` instead, for example a table on `State:triage,draft no:"Duplicate of"` sorted by `Severity` then `Reported`. A board laid out with a `Priority` field keeps working, since tamis no longer reads or writes it: change the views that filter or sort on it to the filter above, then delete the field.
 
 Deleting an item by hand triggers a new triage of its advisory on the next run.
 

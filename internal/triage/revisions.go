@@ -146,7 +146,7 @@ func triageRevisions(ctx context.Context, cfg Config, gh GitHub, reader Reader, 
 	}
 	// The board is where the triage is published, so a failed write gives the item the failed status instead.
 	t := board.TriageOf(r)
-	if err := b.Put(ctx, a, t.Priority(), &t, body); err != nil {
+	if err := b.Put(ctx, a, &t, body); err != nil {
 		return false, err
 	}
 

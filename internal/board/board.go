@@ -18,21 +18,10 @@ import (
 )
 
 const (
-	ToTriage = "To triage"
-	// AnalysisPending marks an advisory whose analysis started, AnalysisRetrying and AnalysisFailed one whose
-	// analysis failed, with and without another attempt to come. The draft body says more.
-	AnalysisPending  = "Analysis pending"
-	AnalysisRetrying = "Analysis failed, retrying"
-	AnalysisFailed   = "Analysis failed"
-	Duplicate        = "Duplicate"
-)
-
-const (
 	fieldGHSA        = "GHSA"
 	fieldDuplicateOf = "Duplicate of"
 	fieldDuplicates  = "Duplicates"
 	fieldReported    = "Reported"
-	fieldPriority    = "Priority"
 	fieldSeverity    = "Severity"
 	fieldState       = "State"
 	fieldExcluded    = "Policy exclusion"
@@ -52,7 +41,6 @@ var layout = []struct {
 	{fieldDuplicateOf, "text", nil},
 	{fieldDuplicates, "number", nil},
 	{fieldReported, "date", nil},
-	{fieldPriority, "single_select", []string{ToTriage, Duplicate, AnalysisFailed, AnalysisRetrying, AnalysisPending}},
 	{fieldSeverity, "single_select", []string{"Critical", "High", "Medium", "Low"}},
 	{fieldState, "single_select", []string{"triage", "draft", "published", "closed", "withdrawn"}},
 	{fieldExcluded, "single_select", []string{"Yes", "No"}},
@@ -103,8 +91,8 @@ func Create(ctx context.Context, gh Creator, org, title string) (string, error) 
 	}
 	triage := github.ProjectView{
 		Name:   "Triage",
-		Filter: "State:triage,draft -Priority:Duplicate",
-		Fields: []int64{ids["Title"], ids[fieldPriority], ids[fieldSeverity], ids[fieldComponent], ids[fieldUpstream], ids[fieldDuplicates], ids[fieldReported]},
+		Filter: `State:triage,draft no:"Duplicate of"`,
+		Fields: []int64{ids["Title"], ids[fieldSeverity], ids[fieldComponent], ids[fieldUpstream], ids[fieldDuplicates], ids[fieldReported], ids[fieldAttempts]},
 		SortBy: []int64{ids[fieldSeverity], ids[fieldReported]},
 	}
 	if err := gh.CreateProjectView(ctx, org, number, triage); err != nil {
@@ -165,10 +153,9 @@ func markedAdvisory(body string) string {
 }
 
 type item struct {
-	id                              int64
-	ghsa, draft, duplicateOf, state string
-	priority, group                 string
-	duplicates, attempts            int
+	id                                     int64
+	ghsa, draft, duplicateOf, state, group string
+	duplicates, attempts                   int
 	// reported is the date the advisory was reported, as YYYY-MM-DD, which orders the reports of a group.
 	reported string
 	// issue and issueID name the issue of an item that is one, zero for a draft, and parent the ID of its parent
@@ -177,11 +164,11 @@ type item struct {
 	issueID, parent int64
 	// closedAs is the state reason of a closed issue, such as "duplicate", empty while it is open.
 	closedAs string
-	// triage is nil for an item without one, whose priority is a status Sync leaves alone.
-	triage *Triage
+	// triaged is false while the analysis runs or after it failed, and the body then says which.
+	triaged bool
 }
 
-// Triage is what the board keeps of a triage, enough to rank it again when the rule changes.
+// Triage is what the board keeps of a triage.
 type Triage struct {
 	Severity, DuplicateOf string
 	Excluded, Located     bool
@@ -260,12 +247,12 @@ func Open(ctx context.Context, gh GitHub, ig Issues, project, issues, advisories
 		}
 	}
 
-	items, err := gh.ListProjectItems(ctx, org, number, []int64{b.ids[fieldGHSA], b.ids[fieldDuplicateOf], b.ids[fieldDuplicates], b.ids[fieldState], b.ids[fieldPriority], b.ids[fieldExcluded], b.ids[fieldLocated], b.ids[fieldGroup], b.ids[fieldAttempts], b.ids[fieldReported]})
+	items, err := gh.ListProjectItems(ctx, org, number, []int64{b.ids[fieldGHSA], b.ids[fieldDuplicateOf], b.ids[fieldDuplicates], b.ids[fieldState], b.ids[fieldLocated], b.ids[fieldGroup], b.ids[fieldAttempts], b.ids[fieldReported]})
 	if err != nil {
 		return nil, err
 	}
 	for _, it := range items {
-		var ghsa, excluded, located string
+		var ghsa string
 		entry := &item{id: it.ID, draft: it.Content.NodeID}
 		// The issue number only names an issue of the issues repository, the one ig writes.
 		if it.ContentType == "Issue" && issues != "" && strings.EqualFold(it.Content.Repository, issues) {
@@ -281,7 +268,7 @@ func Open(ctx context.Context, gh GitHub, ig Issues, project, issues, advisories
 			var count float64
 			var err error
 			switch f.ID {
-			case b.ids[fieldGHSA], b.ids[fieldDuplicateOf], b.ids[fieldState], b.ids[fieldPriority], b.ids[fieldExcluded], b.ids[fieldLocated], b.ids[fieldGroup]:
+			case b.ids[fieldGHSA], b.ids[fieldDuplicateOf], b.ids[fieldState], b.ids[fieldLocated], b.ids[fieldGroup]:
 				err = json.Unmarshal(f.Value, &text)
 			case b.ids[fieldDuplicates], b.ids[fieldAttempts]:
 				err = json.Unmarshal(f.Value, &count)
@@ -303,12 +290,8 @@ func Open(ctx context.Context, gh GitHub, ig Issues, project, issues, advisories
 				entry.duplicates = int(count)
 			case b.ids[fieldAttempts]:
 				entry.attempts = int(count)
-			case b.ids[fieldPriority]:
-				entry.priority = text.Name.Raw
-			case b.ids[fieldExcluded]:
-				excluded = text.Name.Raw
 			case b.ids[fieldLocated]:
-				located = text.Name.Raw
+				entry.triaged = text.Name.Raw != ""
 			case b.ids[fieldGroup]:
 				entry.group = text.Raw
 			}
@@ -316,9 +299,6 @@ func Open(ctx context.Context, gh GitHub, ig Issues, project, issues, advisories
 		// An issue added by a run whose field update failed has no GHSA yet, its marker still names the advisory.
 		if ghsa == "" && entry.issue != 0 {
 			ghsa = markedAdvisory(it.Content.Body)
-		}
-		if excluded != "" && located != "" {
-			entry.triage = &Triage{DuplicateOf: entry.duplicateOf, Excluded: excluded == "Yes", Located: located == "Yes"}
 		}
 		if ghsa != "" {
 			entry.ghsa = ghsa
@@ -371,37 +351,28 @@ func TriageOf(r report.Report) Triage {
 	return t
 }
 
-// Priority sets a report apart when it goes behind its oldest duplicate. The views order the others by severity.
-func (t Triage) Priority() string {
-	if t.DuplicateOf != "" {
-		return Duplicate
-	}
-
-	return ToTriage
+// Put creates the item of a, or updates the one it has. A nil t clears the fields of a triage. The draft body
+// holds the advisory link, then comment when there is one. The title is only set on creation.
+func (b *Board) Put(ctx context.Context, a github.Advisory, t *Triage, comment string) error {
+	return b.put(ctx, a, t, comment, 0)
 }
 
-// Put creates the item of a, or updates the one it has. A nil t sets priority as a status and clears the
-// fields of a triage. The draft body holds the advisory link, then comment when there is one. The title is
-// only set on creation.
-func (b *Board) Put(ctx context.Context, a github.Advisory, priority string, t *Triage, comment string) error {
-	return b.put(ctx, a, priority, t, comment, 0)
+// PutStatus clears the triage of the item of a and puts note in its body, with the failed attempts so far, which
+// only the board records.
+func (b *Board) PutStatus(ctx context.Context, a github.Advisory, note string, attempts int) error {
+	return b.put(ctx, a, nil, note, attempts)
 }
 
-// PutStatus sets a status without a triage, with the failed attempts so far, which only the board records.
-func (b *Board) PutStatus(ctx context.Context, a github.Advisory, priority, note string, attempts int) error {
-	return b.put(ctx, a, priority, nil, note, attempts)
-}
-
-// Status returns the priority and failed attempts of the item of ghsa, empty and zero without one.
-func (b *Board) Status(ghsa string) (priority string, attempts int) {
+// Status tells whether the item of ghsa holds a triage, and returns its failed attempts, zero without an item.
+func (b *Board) Status(ghsa string) (triaged bool, attempts int) {
 	if it := b.items[strings.ToLower(ghsa)]; it != nil {
-		return it.priority, it.attempts
+		return it.triaged, it.attempts
 	}
 
-	return "", 0
+	return false, 0
 }
 
-func (b *Board) put(ctx context.Context, a github.Advisory, priority string, t *Triage, comment string, attempts int) error {
+func (b *Board) put(ctx context.Context, a github.Advisory, t *Triage, comment string, attempts int) error {
 	key := strings.ToLower(a.GHSAID)
 	body := a.HTMLURL
 	if comment != "" {
@@ -473,7 +444,6 @@ func (b *Board) put(ctx context.Context, a github.Advisory, priority string, t *
 		{ID: b.ids[fieldGHSA], Value: a.GHSAID},
 		{ID: b.ids[fieldReported], Value: a.CreatedAt.UTC().Format(time.DateOnly)},
 		b.option(fieldState, a.State),
-		b.option(fieldPriority, priority),
 		b.option(fieldSeverity, capitalize(kept.Severity)),
 		{ID: b.ids[fieldDuplicateOf], Value: text(kept.DuplicateOf)},
 		b.option(fieldExcluded, excluded),
@@ -485,7 +455,7 @@ func (b *Board) put(ctx context.Context, a github.Advisory, priority string, t *
 	if err := b.gh.UpdateProjectItem(ctx, b.org, b.number, it.id, values); err != nil {
 		return err
 	}
-	it.duplicateOf, it.state, it.priority, it.triage, it.attempts = kept.DuplicateOf, a.State, priority, t, attempts
+	it.duplicateOf, it.state, it.triaged, it.attempts = kept.DuplicateOf, a.State, t != nil, attempts
 	it.reported = a.CreatedAt.UTC().Format(time.DateOnly)
 
 	return nil
@@ -743,8 +713,7 @@ func closeDuplicate(ctx context.Context, gh Advisories, repo string, a github.Ad
 }
 
 // Sync mirrors the state of every advisory on its item, counts the duplicates of each report, gives every
-// report of a duplicate group the identifier of its oldest one and ranks every triage again, so a new priority
-// rule reaches the board without a model run. It only writes the items that changed.
+// report of a duplicate group the identifier of its oldest one. It only writes the items that changed.
 func (b *Board) Sync(ctx context.Context, advisories []github.Advisory) error {
 	states := map[string]string{}
 	for _, a := range advisories {
@@ -776,10 +745,6 @@ func (b *Board) Sync(ctx context.Context, advisories []github.Advisory) error {
 			}
 			values = append(values, b.option(fieldState, state))
 			it.state = state
-		}
-		if it.triage != nil && it.triage.Priority() != it.priority {
-			it.priority = it.triage.Priority()
-			values = append(values, b.option(fieldPriority, it.priority))
 		}
 		if counts[ghsa] != it.duplicates {
 			it.duplicates = counts[ghsa]
