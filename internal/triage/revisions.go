@@ -24,11 +24,13 @@ import (
 )
 
 func advisoryRevision(a github.Advisory, comments []github.Comment, login string, references []string) string {
+	// Only the text the reader sees counts: a maintainer setting the severity, CWEs, credits or state of a draft
+	// changes nothing the triage covers.
 	input := struct {
-		Advisory   github.Advisory
-		Comments   []github.Comment
-		References []string
-	}{Advisory: a, References: references}
+		GHSAID, Summary, Description string
+		Comments                     []github.Comment
+		References                   []string
+	}{GHSAID: a.GHSAID, Summary: a.Summary, Description: a.Description, References: references}
 	for _, c := range comments {
 		if !strings.EqualFold(c.User.Login, login) {
 			input.Comments = append(input.Comments, c)

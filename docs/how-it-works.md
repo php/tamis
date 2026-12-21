@@ -4,7 +4,7 @@ Each run goes through four stages. Two models take part, and no model sees both 
 
 ## 1. Selection
 
-tamis lists the repository's advisories and keeps those in the `triage` state created after `since`, or only the one given in `advisory`. The [project board](setup.md#5-project-board) records what is done: tamis skips an advisory whose item has a priority other than `Analysis pending` or `Analysis failed, retrying`, and counts the failed attempts in `Attempts`.
+tamis lists the repository's advisories and keeps those in the `triage` or `draft` state created after `since`, or only the one given in `advisory`. A maintainer can accept a report before tamis sees it, and that draft may be the original report of later duplicates, which then nest under its issue. The [project board](setup.md#5-project-board) records what is done: tamis skips an advisory whose item has a priority other than `Analysis pending` or `Analysis failed, retrying`, and counts the failed attempts in `Attempts`.
 
 A failed triage sets the item to `Analysis failed, retrying`, and tamis retries it on the next runs. After three failures, the item gets `Analysis failed`, which asks a maintainer to review the report, and tamis stops retrying. tamis triages an advisory once, so an edit to the report afterwards starts no new triage.
 

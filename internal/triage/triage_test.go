@@ -71,7 +71,7 @@ func (f *fakeGitHub) Login(context.Context) (string, error) {
 }
 
 func (f *fakeGitHub) ListAdvisories(context.Context, string) ([]github.Advisory, error) {
-	return f.advisories, f.listErr
+	return slices.Clone(f.advisories), f.listErr
 }
 
 func (f *fakeGitHub) SearchIssues(context.Context, string, string) ([]github.Issue, error) {
@@ -99,6 +99,13 @@ func (f *fakeGitHub) UpdateAdvisory(_ context.Context, _, ghsa string, fields ma
 		f.updated = map[string][]map[string]any{}
 	}
 	f.updated[ghsa] = append(f.updated[ghsa], fields)
+	if credits, ok := fields["credits"].([]github.Credit); ok {
+		for i := range f.advisories {
+			if f.advisories[i].GHSAID == ghsa {
+				f.advisories[i].Credits = credits
+			}
+		}
+	}
 
 	return nil
 }
@@ -357,13 +364,16 @@ func TestRunDoesNotRetriageCompletedAdvisories(t *testing.T) {
 }
 
 func TestRunCancelsPublicationWhenTheInputChanges(t *testing.T) {
-	for _, change := range []string{"description", "comment"} {
+	for _, change := range []string{"summary", "description", "comment"} {
 		t.Run(change, func(t *testing.T) {
 			gh, eng := newFixture(), &fakeEngine{}
 			gh.beforeGet = func() {
-				if change == "description" {
+				switch change {
+				case "summary":
+					gh.advisories[1].Summary = "changed"
+				case "description":
 					gh.advisories[1].Description = "changed"
-				} else {
+				default:
 					gh.comments["GHSA-new"] = []github.Comment{{ID: 1, Body: "changed"}}
 				}
 			}
@@ -372,6 +382,21 @@ func TestRunCancelsPublicationWhenTheInputChanges(t *testing.T) {
 			require.Empty(t, privateReports(t, gh), "a stale result was published")
 		})
 	}
+}
+
+// Pins that a maintainer editing the metadata of an advisory during its triage leaves the triage published.
+func TestRunPublishesWhenOnlyTheMetadataChanges(t *testing.T) {
+	gh, eng := newFixture(), &fakeEngine{}
+	gh.beforeGet = func() {
+		gh.advisories[1].State = "draft"
+		gh.advisories[1].Severity = "high"
+		gh.advisories[1].CWEIDs = []string{"CWE-787"}
+		gh.advisories[1].Credits = []github.Credit{{Login: "bob", Type: "reporter"}}
+	}
+
+	require.NoError(t, run(t, Config{Advisory: "GHSA-new"}, gh, eng))
+
+	require.Contains(t, published(gh, "GHSA-new"), triageHeading)
 }
 
 func TestRunReadsReporterFollowupsAsHostileReportData(t *testing.T) {
@@ -476,7 +501,7 @@ func newFixture() *fakeGitHub {
 			{GHSAID: "GHSA-old", State: "triage", CreatedAt: since.Add(-time.Hour), HTMLURL: "https://x/GHSA-old", Summary: "Overflow in php_foo"},
 			{GHSAID: "GHSA-new", State: "triage", CreatedAt: since.Add(time.Hour), Summary: "Overflow in foo"},
 			{GHSAID: "GHSA-done", State: "triage", CreatedAt: since.Add(time.Hour)},
-			{GHSAID: "GHSA-draft", State: "draft", CreatedAt: since.Add(time.Hour)},
+			{GHSAID: "GHSA-draft", State: "draft", CreatedAt: since.Add(-time.Hour)},
 		},
 		comments: map[string][]github.Comment{},
 		posted:   map[string]string{},
@@ -740,10 +765,29 @@ func TestRunHidesPartialMatches(t *testing.T) {
 
 func TestRunTargetedAdvisoryIgnoresSinceAndState(t *testing.T) {
 	gh, eng := newFixture(), &fakeEngine{}
+	gh.advisories = append(gh.advisories, github.Advisory{GHSAID: "GHSA-closed", State: "closed", CreatedAt: since.Add(-time.Hour)})
 
-	require.NoError(t, run(t, Config{Advisory: "ghsa-draft"}, gh, eng))
+	require.NoError(t, run(t, Config{Advisory: "ghsa-closed"}, gh, eng))
 
-	require.Contains(t, published(gh, "GHSA-draft"), triageHeading)
+	require.Contains(t, published(gh, "GHSA-closed"), triageHeading)
+}
+
+// Pins that the drafts created after since are triaged with the reports in triage, and no other state is.
+func TestRunTriagesTheDraftsLikeTheReportsInTriage(t *testing.T) {
+	gh, eng := newFixture(), &fakeEngine{}
+	markTriaged(gh, "GHSA-done")
+	for _, state := range []string{"draft", "published", "closed", "withdrawn"} {
+		gh.advisories = append(gh.advisories, github.Advisory{GHSAID: "GHSA-" + state + "-new", State: state, CreatedAt: since.Add(time.Hour)})
+	}
+
+	require.NoError(t, run(t, Config{Since: since}, gh, eng))
+
+	require.Len(t, eng.role(""), 2)
+	assert.Contains(t, published(gh, "GHSA-new"), triageHeading)
+	assert.Contains(t, published(gh, "GHSA-draft-new"), triageHeading)
+	for _, ghsa := range []string{"GHSA-draft", "GHSA-published-new", "GHSA-closed-new", "GHSA-withdrawn-new"} {
+		assert.Zero(t, gh.Find(ghsa), "%s got an item", ghsa)
+	}
 }
 
 func TestRunTargetedAdvisoryAlreadyTriaged(t *testing.T) {
@@ -1392,6 +1436,29 @@ func TestRunClosesTheReportOfAnIssueClosedAsADuplicateOnlyWhenAsked(t *testing.T
 		require.Equal(t, "duplicate", issue.StateReason)
 		require.Equal(t, "closed", gh.Value(id, "State"), "the board kept the closed report in triage")
 	}
+}
+
+// Pins that a draft credited as the original of a duplicate closed at the start of a run is triaged in that run.
+func TestRunTriagesAnOriginalCreditedEarlierInTheRun(t *testing.T) {
+	gh, eng := newFixture(), &fakeEngine{}
+	gh.advisories[2].Author.Login = "bob"
+	gh.advisories = append(gh.advisories, github.Advisory{GHSAID: "GHSA-original", State: "draft", CreatedAt: since.Add(time.Minute)})
+	cfg := Config{Advisory: "GHSA-done", Project: "acme/16", IssuesRepository: "acme/private-issues", CloseDuplicates: true}
+	require.NoError(t, run(t, cfg, gh, eng))
+	id := gh.Find("GHSA-done")
+	for _, f := range gh.Fields {
+		if f.Name == "Duplicate of" {
+			gh.Items[id][f.ID] = "GHSA-original"
+		}
+	}
+	issue := gh.IssueOf(id)
+	issue.State, issue.StateReason = "closed", "duplicate"
+	cfg.Advisory, cfg.Since = "", since
+
+	require.NoError(t, run(t, cfg, gh, eng))
+
+	require.Equal(t, []github.Credit{{Login: "bob", Type: "reporter"}}, gh.advisories[4].Credits)
+	require.Contains(t, published(gh, "GHSA-original"), triageHeading, "the new credit failed the triage of the original")
 }
 
 func TestRunNeverCreatesAnIssueInAPublicRepository(t *testing.T) {

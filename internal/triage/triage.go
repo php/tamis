@@ -62,7 +62,7 @@ type GitHub interface {
 
 type Config struct {
 	Repo string
-	// Since excludes advisories created before it, every advisory in triage goes on the board when zero.
+	// Since excludes advisories created before it, every advisory in triage or draft goes on the board when zero.
 	Since time.Time
 	// Advisory targets a single advisory and bypasses Since.
 	Advisory string
@@ -316,7 +316,7 @@ func selected(cfg Config, a github.Advisory) bool {
 		return strings.EqualFold(a.GHSAID, cfg.Advisory)
 	}
 
-	return a.State == "triage" && a.CreatedAt.After(cfg.Since)
+	return (a.State == "triage" || a.State == "draft") && a.CreatedAt.After(cfg.Since)
 }
 
 // triage runs the reader on the report, in a sandboxed agent that only reaches public data.

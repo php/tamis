@@ -53,7 +53,7 @@ Copy the workflow from the [README](../README.md#quick-start), then:
 
 - replace `your-org`, `your-project`, `your-app-slug` and the commit placeholder,
 - pin the full SHA of a reviewed commit, since the action refuses a branch or tag, and review later updates in the private repository,
-- set `since` to today's date, so tamis only processes advisories in the `triage` state created after it,
+- set `since` to today's date, so tamis only processes advisories in the `triage` or `draft` state created after it,
 - set `project` to the [project board](#5-project-board),
 - set `references` to every branch your security policy covers, default branch first. tamis analyses the report and locates the cited code on the first one.
 
