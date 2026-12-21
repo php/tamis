@@ -378,7 +378,7 @@ func TestRunCancelsPublicationWhenTheInputChanges(t *testing.T) {
 				}
 			}
 			require.Error(t, run(t, Config{Advisory: "GHSA-new"}, gh, eng), "a stale result was published")
-			require.Equal(t, "Analysis failed, retrying", priority(gh, "GHSA-new"), "a stale result was published")
+			require.Equal(t, "retrying", outcome(gh, gh.Find("GHSA-new")), "a stale result was published")
 			require.Empty(t, privateReports(t, gh), "a stale result was published")
 		})
 	}
@@ -460,10 +460,10 @@ func TestRunLocatesTheCitedCodeOnTheAnalysedBranch(t *testing.T) {
 	gh, eng = newFixture(), &fakeEngine{}
 	require.Error(t, run(t, Config{Advisory: "GHSA-new", RepoPath: dir, References: []string{"HEAD", "missing"}}, gh, eng), "a missing second branch was skipped")
 	require.Empty(t, eng.role(""), "a missing second branch spent a model run")
-	require.Equal(t, "Analysis failed, retrying", priority(gh, "GHSA-new"), "a missing second branch was skipped")
+	require.Equal(t, "retrying", outcome(gh, gh.Find("GHSA-new")), "a missing second branch was skipped")
 	gh, eng = newFixture(), &fakeEngine{}
 	require.Error(t, run(t, Config{Advisory: "GHSA-new", RepoPath: dir, References: []string{"missing"}}, gh, eng), "a missing branch silently used HEAD")
-	require.Equal(t, "Analysis failed, retrying", priority(gh, "GHSA-new"), "a missing branch silently used HEAD")
+	require.Equal(t, "retrying", outcome(gh, gh.Find("GHSA-new")), "a missing branch silently used HEAD")
 }
 
 func (e *fakeEngine) role(system string) []engineCall {
@@ -532,13 +532,31 @@ func testConfig(t *testing.T, gh *fakeGitHub, cfg Config) Config {
 	return cfg
 }
 
-func priority(gh *fakeGitHub, ghsa string) string {
-	return gh.Value(gh.Find(ghsa), "Priority")
+// outcome names what the board item id shows: a triage, a duplicate, or the note of an analysis without a triage.
+func outcome(gh *fakeGitHub, id int64) string {
+	body := gh.Bodies[id]
+	if issue := gh.IssueOf(id); issue != nil {
+		body = issue.Body
+	}
+	switch {
+	case gh.Value(id, "Duplicate of") != "":
+		return "duplicate"
+	case gh.Value(id, "Located") != "":
+		return "triage"
+	case strings.Contains(body, "The next run retries it."):
+		return "retrying"
+	case strings.Contains(body, "will not be retried."):
+		return "failed"
+	case strings.Contains(body, "has not finished."):
+		return "pending"
+	}
+
+	return ""
 }
 
 // markTriaged puts the item of an advisory a previous run triaged on the board.
 func markTriaged(gh *fakeGitHub, ghsa string) {
-	gh.Add(map[string]any{"GHSA": ghsa, "State": "triage", "Priority": "To triage"})
+	gh.Add(map[string]any{"GHSA": ghsa, "State": "triage", "Located": "Yes"})
 }
 
 // published returns the triage the board item of ghsa holds, empty without one.
@@ -836,7 +854,7 @@ func TestRunFailsWhenTheRetriedAgentRunFailsAgain(t *testing.T) {
 	require.Error(t, run(t, Config{Advisory: "GHSA-new"}, gh, eng))
 
 	require.Len(t, eng.role(""), 2, "a failed agent run is retried once only")
-	require.Equal(t, "Analysis failed, retrying", priority(gh, "GHSA-new"))
+	require.Equal(t, "retrying", outcome(gh, gh.Find("GHSA-new")))
 }
 
 func TestRunRetriesAnAgentRunStoppedByARateLimit(t *testing.T) {
@@ -1156,7 +1174,7 @@ func TestRunRetriesAnIncompleteReportBeforeItsLastAttempt(t *testing.T) {
 	var logs strings.Builder
 
 	require.Error(t, runLogged(t, Config{Advisory: "GHSA-new"}, gh, eng, &logs))
-	require.Equal(t, "Analysis failed, retrying", priority(gh, "GHSA-new"), "a partial report closed the advisory before its last attempt")
+	require.Equal(t, "retrying", outcome(gh, gh.Find("GHSA-new")), "a partial report closed the advisory before its last attempt")
 	require.Contains(t, logs.String(), `reason="the agent stopped before finishing its report"`)
 	require.Contains(t, agentErrors(t, gh), "budget exhausted", "the agent error of the partial report was lost")
 	require.Empty(t, eng.role(skill.Compare), "a retried partial report spent comparisons")
@@ -1164,7 +1182,7 @@ func TestRunRetriesAnIncompleteReportBeforeItsLastAttempt(t *testing.T) {
 
 func TestRunPublishesTheReportAnAgentWroteBeforeStoppingOnItsLastAttempt(t *testing.T) {
 	gh, eng := newFixture(), &fakeEngine{incomplete: true}
-	gh.Add(map[string]any{"GHSA": "GHSA-new", "State": "triage", "Priority": "Analysis failed, retrying", "Attempts": 2})
+	gh.Add(map[string]any{"GHSA": "GHSA-new", "State": "triage", "Attempts": 2})
 
 	require.NoError(t, run(t, Config{Advisory: "GHSA-new"}, gh, eng))
 	require.Contains(t, published(gh, "GHSA-new"), "this report may be incomplete", "the partial report was not flagged")
@@ -1242,7 +1260,7 @@ func TestRunPutsANewTriageOnTheBoard(t *testing.T) {
 
 	id := gh.Find("GHSA-new")
 	require.NotZero(t, id, "the triage is missing from the board")
-	require.Equal(t, "Duplicate", gh.Value(id, "Priority"))
+	require.Equal(t, "duplicate", outcome(gh, id))
 	require.Equal(t, "GHSA-old", gh.Value(id, "Duplicate of"))
 	require.Equal(t, "triage", gh.Value(id, "State"))
 	require.Contains(t, gh.Bodies[id], triageHeading)
@@ -1253,14 +1271,14 @@ func TestRunShowsAPendingAnalysisWhileItRuns(t *testing.T) {
 	eng.onCompare = func() {
 		checked = true
 		id := gh.Find("GHSA-done")
-		require.Equal(t, "Analysis pending", gh.Value(id, "Priority"))
+		require.Equal(t, "pending", outcome(gh, id))
 		require.Contains(t, gh.Bodies[id], "The automated analysis started on ")
 	}
 
 	require.NoError(t, run(t, Config{Advisory: "GHSA-done", Project: "php/16"}, gh, eng))
 
 	require.True(t, checked, "the board was not checked during the analysis")
-	require.Equal(t, "Duplicate", gh.Value(gh.Find("GHSA-done"), "Priority"), "the pending status outlived the analysis")
+	require.Equal(t, "duplicate", outcome(gh, gh.Find("GHSA-done")), "the pending status outlived the analysis")
 }
 
 func TestRunShowsAFailedAttemptThatWillBeRetried(t *testing.T) {
@@ -1269,12 +1287,12 @@ func TestRunShowsAFailedAttemptThatWillBeRetried(t *testing.T) {
 	require.Error(t, run(t, Config{Advisory: "GHSA-new", Project: "php/16"}, gh, eng))
 
 	id := gh.Find("GHSA-new")
-	require.Equal(t, "Analysis failed, retrying", gh.Value(id, "Priority"))
+	require.Equal(t, "retrying", outcome(gh, id))
 	require.Contains(t, gh.Bodies[id], "on attempt 1 of 3. The next run retries it.")
 
 	eng.fail = ""
 	require.NoError(t, run(t, Config{Advisory: "GHSA-new", Project: "php/16"}, gh, eng))
-	require.Equal(t, "Duplicate", gh.Value(id, "Priority"), "a successful retry kept the failed status")
+	require.Equal(t, "duplicate", outcome(gh, id), "a successful retry kept the failed status")
 	require.Contains(t, gh.Bodies[id], triageHeading)
 }
 
@@ -1291,16 +1309,16 @@ func TestRunKeepsTheBoardTriageForTheNextRunWhenTheBoardFails(t *testing.T) {
 
 func TestRunPutsTheLastFailedAttemptOnTheBoard(t *testing.T) {
 	gh, eng := newFixture(), &fakeEngine{fail: "Overflow in foo"}
-	gh.Add(map[string]any{"GHSA": "GHSA-new", "State": "triage", "Priority": "Analysis failed, retrying", "Attempts": 2})
+	gh.Add(map[string]any{"GHSA": "GHSA-new", "State": "triage", "Attempts": 2})
 
 	require.Error(t, run(t, Config{Advisory: "GHSA-new", Project: "php/16"}, gh, eng))
 
-	require.Equal(t, "Analysis failed", priority(gh, "GHSA-new"))
+	require.Equal(t, "failed", outcome(gh, gh.Find("GHSA-new")))
 }
 
 func TestRunSyncsTheBoardWithoutTriaging(t *testing.T) {
 	gh, eng := newFixture(), &fakeEngine{}
-	id := gh.Add(map[string]any{"GHSA": "GHSA-done", "State": "triage", "Priority": "To triage"})
+	id := gh.Add(map[string]any{"GHSA": "GHSA-done", "State": "triage", "Located": "Yes"})
 	gh.advisories[2].State = "closed"
 
 	require.NoError(t, run(t, Config{Advisory: "GHSA-done", Project: "php/16"}, gh, eng))
@@ -1333,7 +1351,7 @@ func TestRunLocatesTheFaultyStatementOfAReport(t *testing.T) {
 			require.NoError(t, run(t, Config{Advisory: "GHSA-new", Project: "php/16"}, gh, eng))
 
 			id := gh.Find("GHSA-new")
-			require.Equal(t, "To triage", gh.Value(id, "Priority"))
+			require.Equal(t, "triage", outcome(gh, id))
 			require.Equal(t, "High", gh.Value(id, "Severity"), "the views lost the severity they sort on")
 			require.Equal(t, tc.located, gh.Value(id, "Located"))
 			require.Equal(t, "No", gh.Value(id, "Policy exclusion"))
@@ -1363,7 +1381,7 @@ func TestRunPutsTheUpstreamProjectOnTheBoard(t *testing.T) {
 
 func TestRunFailsWhenTheBoardSyncFails(t *testing.T) {
 	gh, eng := newFixture(), &fakeEngine{}
-	gh.Add(map[string]any{"GHSA": "GHSA-done", "State": "draft", "Priority": "To triage"})
+	gh.Add(map[string]any{"GHSA": "GHSA-done", "State": "draft", "Located": "Yes"})
 	gh.UpdateErr = errors.New("HTTP 502")
 
 	err := run(t, Config{Advisory: "GHSA-done", Project: "php/16"}, gh, eng)
@@ -1496,7 +1514,7 @@ func TestRunPutsEveryTriageOnTheBoardOnly(t *testing.T) {
 
 	require.Empty(t, gh.posted, "the triage was posted as a comment")
 	id := gh.Find("GHSA-new")
-	require.Equal(t, "Duplicate", gh.Value(id, "Priority"))
+	require.Equal(t, "duplicate", outcome(gh, id))
 	require.Contains(t, gh.Bodies[id], triageHeading, "the board misses the triage")
 
 	eng.calls = nil
@@ -1512,11 +1530,11 @@ func TestRunCountsTheFailedAttemptsOnTheBoard(t *testing.T) {
 		require.Error(t, run(t, cfg, gh, eng))
 		id := gh.Find("GHSA-new")
 		require.Equal(t, fmt.Sprint(attempt), gh.Value(id, "Attempts"))
-		want := "Analysis failed, retrying"
+		want := "retrying"
 		if attempt == 3 {
-			want = "Analysis failed"
+			want = "failed"
 		}
-		require.Equal(t, want, gh.Value(id, "Priority"), "attempt %d", attempt)
+		require.Equal(t, want, outcome(gh, id), "attempt %d", attempt)
 	}
 	require.Empty(t, gh.posted, "a failure was commented")
 
@@ -1534,7 +1552,7 @@ func TestRunClearsTheAttemptsOfASuccessfulRetry(t *testing.T) {
 	require.NoError(t, run(t, cfg, gh, eng))
 
 	id := gh.Find("GHSA-new")
-	require.Equal(t, "Duplicate", gh.Value(id, "Priority"))
+	require.Equal(t, "duplicate", outcome(gh, id))
 	require.Empty(t, gh.Value(id, "Attempts"), "a triaged advisory kept its failed attempts")
 }
 
@@ -1552,10 +1570,10 @@ func TestRunNeedsItsBoard(t *testing.T) {
 }
 
 func TestRunTriagesAnAdvisoryAgainOnlyWhileItsItemRetries(t *testing.T) {
-	for priority, again := range map[string]bool{"Analysis failed, retrying": true, "Analysis failed": false} {
-		t.Run(priority, func(t *testing.T) {
+	for attempts, again := range map[int]bool{2: true, 3: false} {
+		t.Run(fmt.Sprint(attempts), func(t *testing.T) {
 			gh, eng := newFixture(), &fakeEngine{}
-			id := gh.Add(map[string]any{"GHSA": "GHSA-done", "State": "triage", "Priority": priority})
+			id := gh.Add(map[string]any{"GHSA": "GHSA-done", "State": "triage", "Attempts": attempts})
 
 			require.NoError(t, run(t, Config{Advisory: "GHSA-done", Project: "php/16"}, gh, eng))
 
@@ -1565,57 +1583,69 @@ func TestRunTriagesAnAdvisoryAgainOnlyWhileItsItemRetries(t *testing.T) {
 				return
 			}
 			require.NotEmpty(t, eng.role(""), "an item still retrying was not triaged again")
-			require.Equal(t, "Duplicate", gh.Value(id, "Priority"))
+			require.Equal(t, "duplicate", outcome(gh, id))
 		})
 	}
 }
 
 func TestRunRetriesAnAnalysisAStoppedRunLeftPending(t *testing.T) {
 	gh, eng := newFixture(), &fakeEngine{}
-	id := gh.Add(map[string]any{"GHSA": "GHSA-new", "State": "triage", "Priority": "Analysis pending", "Attempts": 1})
+	id := gh.Add(map[string]any{"GHSA": "GHSA-new", "State": "triage", "Attempts": 1})
 
 	require.NoError(t, run(t, Config{Advisory: "GHSA-new", Project: "php/16"}, gh, eng))
 
 	require.NotEmpty(t, eng.role(""), "a stopped analysis was never retried")
-	require.Equal(t, "Duplicate", gh.Value(id, "Priority"))
+	require.Equal(t, "duplicate", outcome(gh, id))
 	require.Empty(t, gh.posted)
 }
 
 func TestRunForcedTriagesAgainAnAdvisoryItsItemHoldsATriageFor(t *testing.T) {
 	gh, eng := newFixture(), &fakeEngine{}
-	id := gh.Add(map[string]any{"GHSA": "GHSA-new", "State": "triage", "Priority": "To triage", "Severity": "Critical", "Policy exclusion": "No", "Located": "Yes"})
+	id := gh.Add(map[string]any{"GHSA": "GHSA-new", "State": "triage", "Severity": "Critical", "Policy exclusion": "No", "Located": "Yes"})
 
 	require.NoError(t, run(t, Config{Advisory: "GHSA-new", Project: "acme/16", Force: true}, gh, eng))
 
 	require.NotEmpty(t, eng.role(""), "a forced run skipped a triaged advisory")
-	require.Equal(t, "Duplicate", gh.Value(id, "Priority"), "the new triage did not replace the old one")
+	require.Equal(t, "duplicate", outcome(gh, id), "the new triage did not replace the old one")
 	require.Empty(t, gh.posted)
 }
 
 func TestRunForcedKeepsTheTriageAnItemHoldsWhenTheNewOneFails(t *testing.T) {
 	gh, eng := newFixture(), &fakeEngine{fail: "GHSA-new"}
-	id := gh.Add(map[string]any{"GHSA": "GHSA-new", "State": "triage", "Priority": "To triage", "Severity": "Critical", "Policy exclusion": "No", "Located": "Yes"})
+	id := gh.Add(map[string]any{"GHSA": "GHSA-new", "State": "triage", "Severity": "Critical", "Policy exclusion": "No", "Located": "Yes"})
 
 	require.Error(t, run(t, Config{Advisory: "GHSA-new", Project: "acme/16", Force: true}, gh, eng))
 
 	require.NotEmpty(t, eng.role(""))
-	require.Equal(t, "To triage", gh.Value(id, "Priority"), "a failed forced triage erased the previous one")
+	require.Equal(t, "triage", outcome(gh, id), "a failed forced triage erased the previous one")
 	require.Equal(t, "Critical", gh.Value(id, "Severity"))
 }
 
 func TestRunForcedTriagesAgainAnAdvisoryOutOfAttempts(t *testing.T) {
 	gh, eng := newFixture(), &fakeEngine{}
-	id := gh.Add(map[string]any{"GHSA": "GHSA-new", "State": "triage", "Priority": "Analysis failed", "Attempts": 3})
+	id := gh.Add(map[string]any{"GHSA": "GHSA-new", "State": "triage", "Attempts": 3})
 
 	require.NoError(t, run(t, Config{Advisory: "GHSA-new", Project: "acme/16", Force: true}, gh, eng))
 
 	require.NotEmpty(t, eng.role(""), "a forced run skipped an advisory out of attempts")
-	require.Equal(t, "Duplicate", gh.Value(id, "Priority"))
+	require.Equal(t, "duplicate", outcome(gh, id))
+}
+
+func TestRunForcedKeepsAnAdvisoryOutOfAttemptsWhenTheNewTriageFails(t *testing.T) {
+	gh, eng := newFixture(), &fakeEngine{fail: "GHSA-new"}
+	id := gh.Add(map[string]any{"GHSA": "GHSA-new", "State": "triage", "Attempts": 3})
+	gh.Bodies[id] = "https://x/GHSA-new\n\nThe automated analysis failed (boom) and will not be retried. A maintainer must triage this report."
+
+	require.Error(t, run(t, Config{Advisory: "GHSA-new", Project: "acme/16", Force: true}, gh, eng))
+
+	require.NotEmpty(t, eng.role(""))
+	require.Equal(t, "3", gh.Value(id, "Attempts"), "a failed forced triage gave the scheduled runs new attempts")
+	require.Equal(t, "failed", outcome(gh, id))
 }
 
 func TestRunGivesUpOnAnAnalysisThatKeepsStopping(t *testing.T) {
 	gh, eng := newFixture(), &fakeEngine{}
-	gh.Add(map[string]any{"GHSA": "GHSA-new", "State": "triage", "Priority": "Analysis pending", "Attempts": 3})
+	gh.Add(map[string]any{"GHSA": "GHSA-new", "State": "triage", "Attempts": 3})
 
 	require.NoError(t, run(t, Config{Advisory: "GHSA-new", Project: "php/16"}, gh, eng))
 

@@ -185,11 +185,12 @@ func Run(ctx context.Context, cfg Config, gh GitHub, reader Reader, log *slog.Lo
 			continue
 		}
 		log := log.With("advisory", a.GHSAID)
-		priority, failures := b.Status(a.GHSAID)
-		// A pending item outlived a run that stopped during its analysis, which counts as a failed attempt.
-		done := priority != "" && priority != board.AnalysisRetrying && priority != board.AnalysisPending
-		// The triage an item already holds stays on the board until a new one replaces it.
-		keep := cfg.Force && done
+		// An item whose analysis started holds no triage until it ends, so one that outlived a run stopped during the
+		// analysis counts as a failed attempt.
+		done, failures := b.Status(a.GHSAID)
+		// The triage an item already holds, or the note of one tamis gave up on, stays on the board until a new triage
+		// replaces it.
+		keep := cfg.Force && (done || failures >= maxAttempts)
 		if cfg.Force {
 			done, failures = false, 0
 		}
@@ -224,7 +225,7 @@ func Run(ctx context.Context, cfg Config, gh GitHub, reader Reader, log *slog.Lo
 		// The item goes on the board first, so a board refusing writes costs no model run.
 		if !keep {
 			note := fmt.Sprintf("The automated analysis started on %s UTC and has not finished. If this stays after the next run, that run stopped during the analysis.", time.Now().UTC().Format("2006-01-02 at 15:04"))
-			if err := b.PutStatus(advisoryCtx, a, board.AnalysisPending, note, failures+1); err != nil {
+			if err := b.PutStatus(advisoryCtx, a, note, failures+1); err != nil {
 				cancel()
 				log.Error("the project board could not be updated", "reason", describe(err))
 				failed++
@@ -243,11 +244,11 @@ func Run(ctx context.Context, cfg Config, gh GitHub, reader Reader, log *slog.Lo
 				log.Error("the agent error could not be kept in the private reports")
 			}
 			if !published && !keep {
-				priority, note := board.AnalysisFailed, fmt.Sprintf("The automated analysis failed (%s) and will not be retried. A maintainer must triage this report.", describe(err))
+				note := fmt.Sprintf("The automated analysis failed (%s) and will not be retried. A maintainer must triage this report.", describe(err))
 				if !final {
-					priority, note = board.AnalysisRetrying, fmt.Sprintf("The automated analysis failed (%s) on attempt %d of %d. The next run retries it.", describe(err), failures+1, maxAttempts)
+					note = fmt.Sprintf("The automated analysis failed (%s) on attempt %d of %d. The next run retries it.", describe(err), failures+1, maxAttempts)
 				}
-				if err := b.PutStatus(ctx, a, priority, note, failures+1); err != nil {
+				if err := b.PutStatus(ctx, a, note, failures+1); err != nil {
 					log.Error("the project board could not be updated", "reason", describe(err))
 				}
 			}
