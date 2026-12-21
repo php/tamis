@@ -648,7 +648,7 @@ type Advisories interface {
 // CloseDuplicates closes the advisory of each issue a maintainer closed as a duplicate while that advisory waits
 // for a decision, and tells its reporter on it. The reporter is credited on the original report of the group when
 // that one waits too. An advisory the board names no original for stays as it is. Each advisory it closes is
-// marked closed in advisories, so the rest of the run sees it.
+// marked closed in advisories, and each original gets its credits there, so the rest of the run sees them.
 func (b *Board) CloseDuplicates(ctx context.Context, gh Advisories, repo string, advisories []github.Advisory) error {
 	var errs []error
 	for i, a := range advisories {
@@ -669,6 +669,9 @@ func (b *Board) CloseDuplicates(ctx context.Context, gh Advisories, repo string,
 			continue
 		}
 		advisories[i].State = "closed"
+		if j := slices.IndexFunc(advisories, func(other github.Advisory) bool { return strings.EqualFold(other.GHSAID, oa.GHSAID) }); j >= 0 {
+			advisories[j].Credits = oa.Credits
+		}
 		// The note comes after the close, so a close that fails again next run never posts it twice.
 		note := fmt.Sprintf("Closed [%s](%s) as a duplicate of [%s](%s)", a.GHSAID, a.HTMLURL, oa.GHSAID, oa.HTMLURL)
 		if o != nil && o.issue != 0 {
@@ -700,8 +703,8 @@ func (b *Board) LinkIssues(ctx context.Context, gh Advisories, repo string) erro
 }
 
 // closeDuplicate comments before closing, since the next run leaves a closed advisory alone. A close that failed
-// after its comment finds that comment on the next run instead of posting it again. It returns the original and
-// the login credited on it, empty when the original credits nobody for it.
+// after its comment finds that comment on the next run instead of posting it again. It returns the original with
+// the credit it adds, and the login credited on it, empty when the original credits nobody for it.
 func closeDuplicate(ctx context.Context, gh Advisories, repo string, a github.Advisory, original string) (github.Advisory, string, error) {
 	o, err := gh.GetAdvisory(ctx, repo, original)
 	if err != nil {
@@ -721,7 +724,7 @@ func closeDuplicate(ctx context.Context, gh Advisories, repo string, a github.Ad
 		if err := gh.UpdateAdvisory(ctx, repo, o.GHSAID, map[string]any{"credits": credits}); err != nil {
 			return o, "", err
 		}
-		credited = login
+		o.Credits, credited = credits, login
 	}
 	if credited != "" {
 		comment += " You are credited on it as a reporter."

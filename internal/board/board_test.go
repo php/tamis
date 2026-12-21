@@ -961,10 +961,13 @@ func TestCloseDuplicatesClosesTheReportAndCreditsItsReporterOnTheOriginal(t *tes
 			original := github.Advisory{GHSAID: "GHSA-orig", HTMLURL: "https://x/GHSA-orig", State: tc.state, Credits: tc.credits}
 			original.Author.Login = tc.author
 			f := newAdvisories(original)
+			listed := f.list()
 
-			require.NoError(t, b.CloseDuplicates(t.Context(), f, "php/php-src", f.list()))
+			require.NoError(t, b.CloseDuplicates(t.Context(), f, "php/php-src", listed))
 
 			require.Equal(t, tc.want, f.byID["GHSA-orig"].Credits)
+			i := slices.IndexFunc(listed, func(a github.Advisory) bool { return a.GHSAID == "GHSA-orig" })
+			require.Equal(t, tc.want, listed[i].Credits, "the rest of the run sees the original without its new credits")
 			require.Equal(t, tc.state, f.byID["GHSA-orig"].State, "the original changed state")
 			require.Equal(t, "closed", f.byID["GHSA-dup"].State)
 			require.Equal(t, []string{tc.comment}, f.comments["GHSA-dup"])

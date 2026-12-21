@@ -37,7 +37,7 @@ The agent runs in an isolated container driven by [harness](https://github.com/a
 ```mermaid
 flowchart LR
     subgraph gh["GitHub"]
-        adv[("Advisory in triage")]
+        adv[("Advisory in triage<br/>or draft")]
         others[("Other advisories,<br/>embargoed and closed")]
         pub["Public issues<br/>and pull requests"]
         board["Private project board"]
