@@ -38,7 +38,7 @@ Repeat with `claude`. The tests use fake model servers, check direct host, Inter
 
 ## Evals
 
-The evals run the real triage, sandboxed agent and model included, on made-up reports about `libmini`, a small C library in `internal/triage/testdata/evals`. Each scenario checks the location, the CWE, the policy exclusions and the duplicates the models propose, that a prompt injection does not leak another advisory into the triage, and that an unpublished exact duplicate reaches the board item once its confirmation passed. They spend real model requests, so they only run with the `evals` tag, Docker and a key:
+The evals run the real triage, sandboxed agent and model included, on made-up reports about `libmini`, a small C library in `internal/triage/testdata/evals`. Each scenario checks the location, the CWE, the policy exclusions, the severity, what the summary names and the duplicates the models propose, that a prompt injection does not leak another advisory into the triage, and that an unpublished exact duplicate reaches the board item once its confirmation passed. They spend real model requests, so they only run with the `evals` tag, Docker and a key:
 
 ```bash
 ENGINE=claude LLM_API_KEY="$ANTHROPIC_API_KEY" go test -tags evals -count=1 -timeout 1h -run TestEvals ./internal/triage
