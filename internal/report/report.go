@@ -183,14 +183,14 @@ func list(desc string, props map[string]any) map[string]any {
 // ReaderProperties is the JSON schema of what the reader, which sees the report, submits.
 func ReaderProperties() (map[string]any, []string) {
 	properties := map[string]any{
-		"summary": str("One short sentence, 20 words at most: what the report claims and how credible it looks. Code identifiers in backticks."),
+		"summary": str("One short sentence, 20 words at most: what the report claims, the one condition it needs that most deployments do not meet, if any, and how credible it looks. Code identifiers in backticks."),
 		"location": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"path", "symbol", "line"}, "description": "The faulty statement this report is about, after reading the code, used to look for duplicates. Not the same pattern found elsewhere.", "properties": map[string]any{
 			"path":   str("File path relative to the repository root, without backticks, empty when the bug could not be located"),
 			"symbol": str("Bare name of the function, method or macro holding the faulty statement, without backticks nor parentheses, empty when unknown"),
 			"line":   map[string]any{"type": "integer", "description": "Line of the faulty statement in the current code, 0 when unknown"},
 		}},
 		"entry_points": map[string]any{"type": "array", "description": "Public functions or methods of the project the report goes through to reach the bug, e.g. http_build_query, SplFixedArray::offsetSet or Request.parse. At most 10.", "items": map[string]any{"type": "string"}},
-		"related": list("Public issues or pull requests of this repository already fixing or hardening the same code. Empty when none.", map[string]any{
+		"related": list("Public issues or pull requests of this repository, open or closed, reporting the same bug or fixing or hardening the same code. Empty when none.", map[string]any{
 			"number":     map[string]any{"type": "integer", "description": "Issue or pull request number"},
 			"confidence": confidence,
 		}),

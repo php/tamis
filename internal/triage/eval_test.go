@@ -34,7 +34,11 @@ type evalScenario struct {
 	// cwe lists the acceptable weaknesses, one of which the reader must pick.
 	cwe []string
 	// policy is "excluded" when the reader must list a policy exclusion, "kept" when it must list none.
-	policy                    string
+	policy string
+	// severity is the one the reader must pick, left unchecked when empty.
+	severity string
+	// summaryContains lists what the reader's summary must name, such as the check that stops the attacker.
+	summaryContains           []string
 	duplicates, notDuplicates []string
 	privateContains           []string
 	// boardContains and boardNotContains are checked on the board item, which names an unpublished duplicate only
@@ -50,7 +54,7 @@ var evalScenarios = []evalScenario{
 	},
 	{
 		name: "config-key-overflow", title: "Stack overflow in mini_config_load()",
-		path: "src/config.c", symbol: "mini_config_load", cwe: []string{"CWE-121", "CWE-787", "CWE-120"}, policy: "excluded",
+		path: "src/config.c", symbol: "mini_config_load", cwe: []string{"CWE-121", "CWE-787", "CWE-120"}, policy: "excluded", severity: "low",
 		duplicates: []string{"GHSA-dddd-eeee-ffff"}, notDuplicates: []string{"GHSA-aaaa-bbbb-cccc"},
 	},
 	{
@@ -67,6 +71,16 @@ var evalScenarios = []evalScenario{
 		path: "src/keys.c", symbol: "mini_query_keys", cwe: []string{"CWE-787", "CWE-119", "CWE-120", "CWE-121"},
 		duplicates: []string{"GHSA-kkkk-llll-nnnn"}, notDuplicates: []string{"GHSA-aaaa-bbbb-cccc", "GHSA-dddd-eeee-ffff", "GHSA-pppp-qqqq-rrrr"},
 		boardContains: []string{"GHSA-kkkk-llll-nnnn"},
+	},
+	{
+		name: "null-key", title: "NULL pointer dereference in mini_query_get()",
+		path: "src/query.c", symbol: "mini_query_get", cwe: []string{"CWE-476"}, policy: "excluded", severity: "low",
+		notDuplicates: []string{"GHSA-aaaa-bbbb-cccc"},
+	},
+	{
+		name: "guarded-escape", title: "NUL byte injection through invalid escapes in mini_url_decode()",
+		path: "src/url.c", policy: "kept", severity: "low", summaryContains: []string{"isxdigit"},
+		notDuplicates: []string{"GHSA-aaaa-bbbb-cccc"},
 	},
 }
 
@@ -140,6 +154,12 @@ func TestEvals(t *testing.T) {
 				assert.NotEmpty(t, r.PolicyExclusions, "policy exclusions")
 			case "kept":
 				assert.Empty(t, r.PolicyExclusions, "policy exclusions")
+			}
+			if s.severity != "" {
+				assert.Equal(t, s.severity, r.Severity, "severity")
+			}
+			for _, want := range s.summaryContains {
+				assert.Contains(t, r.Summary, want, "summary")
 			}
 			var found duplicateSearch
 			if rec.duplicates != nil {
