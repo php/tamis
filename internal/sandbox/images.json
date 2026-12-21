@@ -1,4 +1,4 @@
 {
-  "claude": "ghcr.io/php/tamis-agent@sha256:e93dcb412175746a2c859353045f11d7e87423ae8afcd1c5de830bad8d0b8264",
-  "codex": "ghcr.io/php/tamis-agent@sha256:cf4595204531a9d6183d66dda7e4e55c0ab00243a6e94d03aff2c48a7b5c98f9"
+  "claude": "ghcr.io/php/tamis-agent@sha256:e02d8ab12a0b522149a0653874a7e6cb5be73f35bd3960ff2b7c3e711648b349",
+  "codex": "ghcr.io/php/tamis-agent@sha256:4079ec3db98d32365224492dc5591c8271123e0a5ebc24ffe93336662b5bf56e"
 }
