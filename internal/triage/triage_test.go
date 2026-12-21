@@ -377,8 +377,10 @@ func TestRunCancelsPublicationWhenTheInputChanges(t *testing.T) {
 					gh.comments["GHSA-new"] = []github.Comment{{ID: 1, Body: "changed"}}
 				}
 			}
-			require.Error(t, run(t, Config{Advisory: "GHSA-new"}, gh, eng), "a stale result was published")
+			var logs strings.Builder
+			require.Error(t, runLogged(t, Config{Advisory: "GHSA-new"}, gh, eng, &logs), "a stale result was published")
 			require.Equal(t, "retrying", outcome(gh, gh.Find("GHSA-new")), "a stale result was published")
+			require.Contains(t, logs.String(), `reason="the report changed during triage"`)
 			require.Empty(t, privateReports(t, gh), "a stale result was published")
 		})
 	}

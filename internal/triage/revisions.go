@@ -126,7 +126,7 @@ func triageRevisions(ctx context.Context, cfg Config, gh GitHub, reader Reader, 
 		return false, err
 	}
 	if advisoryRevision(current, latestComments, login, cfg.References) != revision {
-		return false, errors.New("the report changed during triage")
+		return false, errReportChanged
 	}
 	if err := os.MkdirAll(cfg.OutputDir, 0o700); err != nil {
 		return false, err

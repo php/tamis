@@ -47,6 +47,7 @@ const (
 var (
 	errInvalidReport    = errors.New("the model submitted an invalid report")
 	errIncompleteReport = errors.New("the agent stopped before finishing its report")
+	errReportChanged    = errors.New("the report changed during triage")
 )
 
 type GitHub interface {
@@ -305,6 +306,8 @@ func describe(err error) string {
 		return errInvalidReport.Error()
 	case errors.Is(err, errIncompleteReport):
 		return errIncompleteReport.Error()
+	case errors.Is(err, errReportChanged):
+		return errReportChanged.Error()
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return "canceled"
 	default:
