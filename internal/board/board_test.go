@@ -442,6 +442,44 @@ func TestSyncMirrorsTheAdvisoryStateOnItsIssue(t *testing.T) {
 	require.Equal(t, "draft", p.Value(p.Find("GHSA-c"), "State"), "the field moved while its issue stayed open")
 }
 
+func TestSyncClosesAnIssueLeftOpenByAStateEditedByHand(t *testing.T) {
+	for state, want := range map[string]struct{ state, reason string }{
+		"closed":    {"closed", "not_planned"},
+		"published": {"closed", "completed"},
+		"triage":    {"open", ""},
+		"draft":     {"open", ""},
+	} {
+		t.Run(state, func(t *testing.T) {
+			p, b := closedAsDuplicate(t, "duplicate", "GHSA-orig")
+			advisories := []github.Advisory{{GHSAID: "GHSA-dup", State: state}}
+			require.NoError(t, b.Sync(t.Context(), advisories))
+			issue := p.IssueOf(p.Find("GHSA-dup"))
+			issue.State, issue.StateReason = "open", ""
+
+			b, err := Open(t.Context(), p, p, "acme/7", "acme/private-issues", "acme/widget")
+			require.NoError(t, err)
+			require.Equal(t, state, p.Value(p.Find("GHSA-dup"), "State"))
+			require.NoError(t, b.Sync(t.Context(), advisories))
+			require.Equal(t, want.state, issue.State)
+			require.Equal(t, want.reason, issue.StateReason)
+		})
+	}
+}
+
+func TestSyncReportsAnIssueLeftOpenItCannotClose(t *testing.T) {
+	p, b := closedAsDuplicate(t, "duplicate", "GHSA-orig")
+	advisories := []github.Advisory{{GHSAID: "GHSA-dup", State: "closed"}}
+	require.NoError(t, b.Sync(t.Context(), advisories))
+	issue := p.IssueOf(p.Find("GHSA-dup"))
+	issue.State, issue.StateReason = "open", ""
+
+	b, err := Open(t.Context(), p, p, "acme/7", "acme/private-issues", "acme/widget")
+	require.NoError(t, err)
+	p.IssueErr = errors.New("boom")
+	require.Error(t, b.Sync(t.Context(), advisories))
+	require.Equal(t, "open", issue.State)
+}
+
 func TestSyncNestsEveryDuplicateUnderItsOriginal(t *testing.T) {
 	p := boardtest.New()
 	b, err := Open(t.Context(), p, p, "php/16", "acme/private-issues", "php/php-src")
