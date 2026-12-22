@@ -164,6 +164,8 @@ type item struct {
 	issueID, parent int64
 	// closedAs is the state reason of a closed issue, such as "duplicate", empty while it is open.
 	closedAs string
+	// open tells whether the issue was open when the run started.
+	open bool
 	// triaged is false while the analysis runs or after it failed, and the body then says which.
 	triaged bool
 }
@@ -318,8 +320,11 @@ func Open(ctx context.Context, gh GitHub, ig Issues, project, issues, advisories
 			}
 		}
 		for _, i := range all {
-			if it := byIssue[i.Number]; it != nil && i.State == "closed" {
-				it.closedAs = i.StateReason
+			if it := byIssue[i.Number]; it != nil {
+				it.open = i.State == "open"
+				if !it.open {
+					it.closedAs = i.StateReason
+				}
 			}
 			if ghsa := strings.ToLower(markedAdvisory(i.Body)); ghsa != "" && b.items[ghsa] == nil {
 				b.unlisted[ghsa] = i
@@ -735,7 +740,8 @@ func (b *Board) Sync(ctx context.Context, advisories []github.Advisory) error {
 	var errs []error
 	for ghsa, it := range b.items {
 		var values []github.FieldValue
-		if state, ok := states[ghsa]; ok && state != it.state {
+		// A State edited by hand on the board matches the advisory while the issue is still open.
+		if state, ok := states[ghsa]; ok && (state != it.state || it.open && issueState(state)["state"] == "closed") {
 			// An issue a maintainer closed as a duplicate keeps that reason once its advisory closes.
 			if st := issueState(state); it.issue != 0 && (it.closedAs != "duplicate" || st["state"] == "open") {
 				if err := b.ig.UpdateIssue(ctx, b.issues, it.issue, st); err != nil {
