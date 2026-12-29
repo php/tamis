@@ -572,11 +572,11 @@ func FuzzClues(f *testing.F) {
 }
 
 func TestRenderCWEWithoutKnownName(t *testing.T) {
-	got := Render(Report{CWE: []CWE{{ID: "CWE-99999", Reason: "r"}, {ID: "CWE-79", Reason: "r"}, {ID: "CWE-1427", Reason: "r"}}})
+	got := Render(Report{CWE: []CWE{{ID: "CWE-99999", Reason: "r"}, {ID: "CWE-1204", Reason: "r"}, {ID: "CWE-1427", Reason: "r"}}})
 
 	for _, want := range []string{
 		"| CWE | [CWE-99999](https://cwe.mitre.org/data/definitions/99999.html) | r |",
-		"| CWE | [CWE-79](https://cwe.mitre.org/data/definitions/79.html) Improper Neutralization of Input During Web Page Generation \\('Cross-site Scripting'\\) | r |",
+		"| CWE | [CWE-1204](https://cwe.mitre.org/data/definitions/1204.html) Generation of Weak Initialization Vector \\(IV\\) | r |",
 		"| CWE | [CWE-1427](https://cwe.mitre.org/data/definitions/1427.html) Improper Neutralization of Input Used for LLM Prompting | r |",
 	} {
 		assert.Contains(t, got, want)

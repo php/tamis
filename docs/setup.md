@@ -110,7 +110,7 @@ tamis writes the issues and adds them to the project with a second installation 
 With `github-token` instead, mint both tokens in the workflow:
 
 ```yaml
-- uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+- uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
   id: app
   with:
     client-id: ${{ vars.TAMIS_CLIENT_ID }}
@@ -120,7 +120,7 @@ With `github-token` instead, mint both tokens in the workflow:
     permission-repository-advisories: write
     permission-organization-projects: write
     permission-issues: read
-- uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+- uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
   id: issues
   with:
     client-id: ${{ vars.TAMIS_CLIENT_ID }}
